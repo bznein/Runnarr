@@ -168,6 +168,18 @@ func (s *Store) notificationThreadHasWritebackFailure(ctx context.Context, threa
 	return err == nil && exists
 }
 
+func missingElevationNotificationInput(activityID string, planned PlannedActivity, cell string) NotificationInput {
+	// Keep the check-in prompt and any writeback errors visible independently.
+	// The same thread and event key also deduplicate full writeback retries.
+	return NotificationInput{
+		ThreadKey: activityMatchThreadKey(activityID, planned.ID) + ":elevation", EventKey: "missing_elevation",
+		Category: notificationCategorySheetWriteback, Kind: "sheet_elevation_missing", Severity: "warning",
+		Title:      "Elevation left blank for " + planned.Name,
+		Body:       fmt.Sprintf("Elevation gain was zero or unavailable. You can fill in %s on %s manually.", cell, planned.SheetTitle),
+		ActionPath: "/activities/" + activityID + "?section=writeback",
+	}
+}
+
 func (s *Server) publishSheetWritebackNotification(ctx context.Context, plannedID, activityID string, payload map[string]any, writeErr error) {
 	if writeErr != nil && errors.Is(writeErr, context.Canceled) {
 		return
@@ -175,6 +187,9 @@ func (s *Server) publishSheetWritebackNotification(ctx context.Context, plannedI
 	planned, err := s.store.GetPlannedActivity(ctx, plannedID)
 	if err != nil {
 		return
+	}
+	if cell, _ := payload["missingElevationCell"].(string); cell != "" {
+		_, _ = s.store.PublishNotification(ctx, missingElevationNotificationInput(activityID, planned, cell))
 	}
 	threadKey := activityMatchThreadKey(activityID, plannedID)
 	statuses := make([]string, 0, 3)

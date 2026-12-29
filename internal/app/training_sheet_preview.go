@@ -121,10 +121,6 @@ func (s *TrainingSheetWritebackService) Preview(ctx context.Context, plannedID, 
 		return TrainingSheetWritebackPreview{}, fmt.Errorf("Google Sheets write access requires reconnecting the Google account")
 	}
 
-	updates, warnings, err := trainingSheetPreviewUpdates(planned, activity, request.Overrides)
-	if err != nil {
-		return TrainingSheetWritebackPreview{}, err
-	}
 	region := trainingSheetPreviewRegion(planned)
 	gridResponse, err := s.auth.ReadPreviewGrid(ctx, planned.WorkbookID, planned.SheetTitle, region.rangeName)
 	formattingAvailable := true
@@ -134,13 +130,25 @@ func (s *TrainingSheetWritebackService) Preview(ctx context.Context, plannedID, 
 		if fallbackErr != nil {
 			return TrainingSheetWritebackPreview{}, err
 		}
-		previewGrid = trainingSheetPreviewGridFromValues(region, firstPreviewRangeValues(fallback))
+		previewGrid = trainingSheetPreviewGridFromValues(firstPreviewRangeValues(fallback))
 		formattingAvailable = false
-		warnings = append(warnings, "Sheet formatting was unavailable; showing live values in a simplified grid.")
 	} else {
 		previewGrid = trainingSheetPreviewGridFromGoogle(region, gridResponse)
 	}
-	existing := trainingSheetPreviewExistingValues(previewGrid, updates)
+	return buildTrainingSheetPreview(planned, activity, request.Overrides, previewGrid, region, formattingAvailable)
+}
+
+func buildTrainingSheetPreview(planned PlannedActivity, activity Activity, overrides map[string]string, previewGrid trainingSheetPreviewGrid, region trainingSheetPreviewRegionSpec, formattingAvailable bool) (TrainingSheetWritebackPreview, error) {
+	elevation := previewGrid.elevationForPlan(planned.PlanCell, activity.ElevationGainM)
+	plan, err := trainingSheetPreviewUpdatePlanForActivity(planned, activity, elevation, overrides)
+	if err != nil {
+		return TrainingSheetWritebackPreview{}, err
+	}
+	updates, warnings := plan.Updates, plan.Warnings
+	if !formattingAvailable {
+		warnings = append(warnings, "Sheet formatting was unavailable; showing live values in a simplified grid.")
+	}
+	existing := trainingSheetPreviewExistingValues(previewGrid, trainingSheetPreviewRanges(updates))
 
 	changes := make([]TrainingSheetPreviewChange, 0, len(updates))
 	writeCount := 0
@@ -161,8 +169,8 @@ func (s *TrainingSheetWritebackService) Preview(ctx context.Context, plannedID, 
 		})
 	}
 	return TrainingSheetWritebackPreview{
-		ActivityID: activityID, PlannedActivityID: plannedID, SheetTitle: planned.SheetTitle,
-		SheetURL: planned.SourceURL, Fingerprint: trainingSheetPreviewFingerprint(plannedID, activityID, updates, existing),
+		ActivityID: activity.ID, PlannedActivityID: planned.ID, SheetTitle: planned.SheetTitle,
+		SheetURL: planned.SourceURL, Fingerprint: trainingSheetPreviewFingerprint(planned.ID, activity.ID, updates, existing, elevation.missing),
 		Changes: changes, Grid: trainingSheetPreviewGridResponse(previewGrid, region, planned, changes, formattingAvailable),
 		Warnings: warnings, WriteCount: writeCount, ConflictCount: conflictCount,
 	}, nil
@@ -190,14 +198,6 @@ func applyTrainingSheetPreviewDraft(activity *Activity, request trainingSheetPre
 	}
 }
 
-func trainingSheetPreviewUpdates(planned PlannedActivity, activity Activity, overrides map[string]string) ([]trainingSheetPreviewUpdate, []string, error) {
-	plan, err := trainingSheetPreviewUpdatePlanForActivity(planned, activity, overrides)
-	if err != nil {
-		return nil, nil, err
-	}
-	return plan.Updates, plan.Warnings, nil
-}
-
 type trainingSheetPreviewUpdatePlan struct {
 	Updates         []trainingSheetPreviewUpdate
 	Warnings        []string
@@ -205,13 +205,16 @@ type trainingSheetPreviewUpdatePlan struct {
 	IntervalWarning string
 }
 
-func trainingSheetPreviewUpdatePlanForActivity(planned PlannedActivity, activity Activity, overrides map[string]string) (trainingSheetPreviewUpdatePlan, error) {
+func trainingSheetPreviewUpdatePlanForActivity(planned PlannedActivity, activity Activity, elevation trainingSheetElevation, overrides map[string]string) (trainingSheetPreviewUpdatePlan, error) {
 	updates := make([]trainingSheetPreviewUpdate, 0)
 	warnings := make([]string, 0)
 	var intervalError error
 	var intervalWarning string
-	for _, update := range summaryUpdatesForActivity(planned, activity) {
+	for _, update := range summaryUpdatesForActivity(planned, activity, elevation) {
 		updates = append(updates, trainingSheetPreviewUpdate{Update: update, Section: "summary", Label: summaryLabelForRange(update.Range)})
+	}
+	if elevation.missing {
+		warnings = append(warnings, fmt.Sprintf("Elevation gain is zero or unavailable. %s will be left blank.", elevation.cell))
 	}
 
 	if workoutTableFromPlanned(planned) != nil {
@@ -327,9 +330,9 @@ func previewValueRaw(values [][]any) string {
 	return fmt.Sprint(values[0][0])
 }
 
-func summaryUpdatesForActivity(planned PlannedActivity, activity Activity) []googleValueRangeUpdate {
+func summaryUpdatesForActivity(planned PlannedActivity, activity Activity, elevation trainingSheetElevation) []googleValueRangeUpdate {
 	column := strings.TrimRight(planned.PlanCell, "0123456789")
-	updates := make([]googleValueRangeUpdate, 0, 6)
+	updates := make([]googleValueRangeUpdate, 0, 7)
 	add := func(row string, value any) {
 		updates = append(updates, googleValueRangeUpdate{Range: sheetCellRange(planned.SheetTitle, column+row), Values: [][]any{{value}}})
 	}
@@ -353,6 +356,9 @@ func summaryUpdatesForActivity(planned PlannedActivity, activity Activity) []goo
 	if activity.RPE != nil {
 		add("8", *activity.RPE)
 	}
+	if elevation.metres > 0 {
+		add("9", elevation.metres)
+	}
 	return updates
 }
 
@@ -372,6 +378,8 @@ func summaryLabelForRange(rangeName string) string {
 		return "HR MAX"
 	case "8":
 		return "RPE"
+	case "9":
+		return "Elevation (m)"
 	default:
 		return "Summary"
 	}
@@ -414,6 +422,36 @@ type trainingSheetPreviewGrid struct {
 type trainingSheetPreviewGridCell struct {
 	value string
 	style *TrainingSheetPreviewCellStyle
+}
+
+type trainingSheetElevation struct {
+	cell    string
+	metres  float64
+	missing bool
+}
+
+// The optional label is immediately to the left of the day's entry, e.g.
+// E9 marks F9 for the Friday plan in F2. Use the live sheet, even on retries.
+func (grid trainingSheetPreviewGrid) hasElevationLabel(column int) bool {
+	label := strings.TrimSpace(grid.cells[trainingSheetPreviewCellKey(8, column-1)].value)
+	return strings.EqualFold(strings.TrimSpace(strings.TrimSuffix(label, ":")), "Elevation")
+}
+
+func (grid trainingSheetPreviewGrid) elevationForPlan(planCell string, gainM float64) trainingSheetElevation {
+	if len(planCell) != 2 || planCell[1] != '2' || planCell[0] < 'B' || planCell[0] > 'H' {
+		return trainingSheetElevation{}
+	}
+	column := int(planCell[0] - 'A')
+	field := trainingSheetElevation{cell: planCell[:1] + "9"}
+	if !grid.hasElevationLabel(column) {
+		return field
+	}
+	if metres := math.Round(gainM); metres > 0 && !math.IsInf(metres, 0) {
+		field.metres = metres
+	} else if strings.TrimSpace(grid.cells[trainingSheetPreviewCellKey(8, column)].value) == "" {
+		field.missing = true
+	}
+	return field
 }
 
 type trainingSheetPreviewChangeInfo struct {
@@ -489,7 +527,7 @@ func trainingSheetPreviewGridFromGoogle(region trainingSheetPreviewRegionSpec, r
 	return grid
 }
 
-func trainingSheetPreviewGridFromValues(region trainingSheetPreviewRegionSpec, values [][]string) trainingSheetPreviewGrid {
+func trainingSheetPreviewGridFromValues(values [][]string) trainingSheetPreviewGrid {
 	grid := trainingSheetPreviewGrid{
 		cells:        make(map[string]trainingSheetPreviewGridCell),
 		columnWidths: make(map[int]int),
@@ -517,10 +555,10 @@ func trainingSheetPreviewGridCurrentValues(grid trainingSheetPreviewGrid, rows, 
 	return values
 }
 
-func trainingSheetPreviewExistingValues(grid trainingSheetPreviewGrid, updates []trainingSheetPreviewUpdate) [][][]string {
-	values := make([][][]string, len(updates))
-	for index, item := range updates {
-		row, column, ok := previewCellCoordinates(item.Update.Range)
+func trainingSheetPreviewExistingValues(grid trainingSheetPreviewGrid, ranges []string) [][][]string {
+	values := make([][][]string, len(ranges))
+	for index, ref := range ranges {
+		row, column, ok := previewCellCoordinates(ref)
 		if !ok {
 			values[index] = [][]string{{}}
 			continue
@@ -539,6 +577,9 @@ func trainingSheetPreviewGridResponse(grid trainingSheetPreviewGrid, region trai
 	}
 	endRow := 8
 	if day >= 0 && day <= 6 {
+		if grid.hasElevationLabel(day + 1) {
+			endRow = 9
+		}
 		for _, section := range trainingSheetSections(values) {
 			if containsInt(section.Days, day) {
 				if section.End > endRow {
@@ -767,7 +808,7 @@ func trainingSheetPreviewStatus(item trainingSheetPreviewUpdate, current, propos
 	return "conflict"
 }
 
-func trainingSheetPreviewFingerprint(plannedID, activityID string, updates []trainingSheetPreviewUpdate, existing [][][]string) string {
+func trainingSheetPreviewFingerprint(plannedID, activityID string, updates []trainingSheetPreviewUpdate, existing [][][]string, missingElevation bool) string {
 	values := make([]map[string]string, len(updates))
 	for index, item := range updates {
 		current := ""
@@ -776,7 +817,11 @@ func trainingSheetPreviewFingerprint(plannedID, activityID string, updates []tra
 		}
 		values[index] = map[string]string{"range": item.Update.Range, "current": current, "proposed": previewValueText(item.Update.Values)}
 	}
-	payload, _ := json.Marshal(map[string]any{"plannedActivityId": plannedID, "activityId": activityID, "values": values})
+	input := map[string]any{"plannedActivityId": plannedID, "activityId": activityID, "values": values}
+	if missingElevation {
+		input["missingElevation"] = true
+	}
+	payload, _ := json.Marshal(input)
 	hash := sha256.Sum256(payload)
 	return hex.EncodeToString(hash[:])
 }

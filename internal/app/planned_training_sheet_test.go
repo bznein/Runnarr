@@ -44,7 +44,7 @@ func TestWeekEndingTabSpansNewYearAndPreservesWritebackTitle(t *testing.T) {
 			t.Errorf("planned date for %s = %s, want %s", plans[i].PlanCell, got, want)
 		}
 	}
-	updates := summaryUpdatesForActivity(plans[1], Activity{DistanceM: 10000})
+	updates := summaryUpdatesForActivity(plans[1], Activity{DistanceM: 10000}, trainingSheetElevation{})
 	if len(updates) != 1 || updates[0].Range != "'W/E 03-01'!H3" {
 		t.Errorf("unexpected Sunday summary updates: %+v", updates)
 	}

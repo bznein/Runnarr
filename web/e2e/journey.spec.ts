@@ -244,8 +244,11 @@ test.describe("local product journey", () => {
 
   test("provides a complete training-sheet-only matching mode", { tag: "@visual-simple-matching" }, async ({ page }, testInfo) => {
     const mobile = isMobileProject(testInfo.project.name);
+    // Both recordings use this driver. The previous API left marked cells blank.
+    const visualBaseline = process.env.RUNNARR_E2E_PROJECT?.endsWith("-before") === true;
     const name = activityName(testInfo.project.name);
     let matchState: "unmatched" | "attention" | "complete" = "unmatched";
+    let elevationGain: number | undefined = 5;
     let initialCandidates: Record<string, unknown> | undefined;
     const plannedDate = fixtureDate;
     const matchedPlan = {
@@ -255,7 +258,7 @@ test.describe("local product journey", () => {
       workbookId: "e2e-workbook",
       sheetId: "e2e-sheet",
       sheetTitle: "E2E Plan",
-      planCell: "A1",
+      planCell: "F2",
       feedbackCell: "C19",
       plannedDate,
       name: "2mins E2E Planned Run",
@@ -299,6 +302,11 @@ test.describe("local product journey", () => {
     await page.route("**/api/activities/*/planned-match-preview", async (route) => {
       const requestBody = route.request().postDataJSON() as { plannedActivityId: string };
       const activityId = new URL(route.request().url()).pathname.split("/").filter(Boolean).at(-2)!;
+      const elevation = visualBaseline || elevationGain === undefined ? undefined : {
+        range: "'E2E Plan'!F9", section: "summary", label: "Elevation (m)", currentValue: "", proposedValue: String(elevationGain), status: "write"
+      };
+      const distance = { range: "'E2E Plan'!F3", section: "summary", label: "Distance", currentValue: "", proposedValue: "0.23", status: "write" };
+      const changes = elevation ? [distance, elevation] : [distance];
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -308,14 +316,30 @@ test.describe("local product journey", () => {
           sheetTitle: "E2E Plan",
           sheetUrl: "https://docs.google.com/spreadsheets/d/e2e-workbook/edit",
           fingerprint: "e2e-simple-preview",
-          changes: [{ range: "A1", section: "summary", label: "Summary", currentValue: "", proposedValue: "Completed", status: "write" }],
-          grid: { startRow: 1, endRow: 1, startColumn: 1, endColumn: 1, formattingAvailable: false, columns: [], rows: [] },
-          writeCount: 1,
+          changes,
+          warnings: visualBaseline || elevation ? [] : ["Elevation gain is zero or unavailable. F9 will be left blank."],
+          grid: {
+            startRow: 3, endRow: 9, startColumn: 5, endColumn: 6, formattingAvailable: true,
+            columns: [{ index: 5, label: "E" }, { index: 6, label: "F" }],
+            rows: [
+              { index: 3, cells: [
+                { ref: "E3", currentValue: "", displayValue: "", status: "unchanged" },
+                { ref: "F3", ...distance, displayValue: distance.proposedValue }
+              ] },
+              { index: 9, cells: [
+                { ref: "E9", currentValue: "Elevation:", displayValue: "Elevation:", status: "unchanged" },
+                elevation ? { ref: "F9", ...elevation, displayValue: elevation.proposedValue }
+                  : { ref: "F9", currentValue: "", displayValue: "", status: "unchanged" }
+              ] }
+            ]
+          },
+          writeCount: changes.length,
           conflictCount: 0
         } })
       });
     });
     await page.route("**/api/activities/*/planned-match-apply", async (route) => {
+      expect(route.request().postDataJSON().overrides).toEqual(visualBaseline ? undefined : { F9: "6" });
       matchState = "attention";
       await route.fulfill({ status: 202, contentType: "application/json", body: JSON.stringify({ planned: matchedPlan, writebackJobId: "e2e-writeback", status: "running" }) });
     });
@@ -364,6 +388,13 @@ test.describe("local product journey", () => {
     await expect(inlineMatch.getByText("2mins E2E Planned Run", { exact: true })).toBeVisible();
     await inlineMatch.getByRole("button", { name: "Preview changes", exact: true }).click();
     await expect(inlineMatch.getByText("Sheet preview", { exact: true })).toBeVisible();
+    if (visualBaseline) {
+      await expect(inlineMatch.getByRole("button", { name: "F9: blank", exact: true })).toBeVisible();
+    } else {
+      await inlineMatch.getByRole("button", { name: "F9: blank to 5; will write" }).click();
+      await expect(inlineMatch.getByText("Elevation (m)", { exact: true })).toBeVisible();
+      await inlineMatch.getByLabel("Proposed", { exact: true }).fill("6");
+    }
     await inlineMatch.getByRole("button", { name: "Apply match & write back", exact: true }).click();
 
     const matchedPanel = page.locator(".simple-matched-panel");
@@ -386,6 +417,15 @@ test.describe("local product journey", () => {
     page.once("dialog", (dialog) => void dialog.accept());
     await matchedPanel.getByRole("button", { name: "Unmatch", exact: true }).click();
     await expect(inlineMatch.getByRole("heading", { name: "Match planned run" })).toBeVisible();
+    elevationGain = undefined;
+    await inlineMatch.getByRole("button", { name: "Preview changes", exact: true }).click();
+    if (!visualBaseline) {
+      await expect(inlineMatch.getByText("Elevation gain is zero or unavailable. F9 will be left blank.")).toBeVisible();
+    }
+    await expect(inlineMatch.getByText("1 cell will be written", { exact: true })).toBeVisible();
+    await inlineMatch.getByRole("button", { name: "F9: blank", exact: true }).click();
+    await expect(inlineMatch.getByLabel("Proposed", { exact: true })).toHaveCount(0);
+    await expect(inlineMatch.getByRole("button", { name: "Apply match & write back" })).toBeEnabled();
 
     await page.getByRole("button", { name: "Exit simple mode", exact: true }).click();
     await expect.poll(() => new URL(page.url()).pathname).toMatch(/^\/activities\//);

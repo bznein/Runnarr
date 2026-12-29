@@ -167,31 +167,36 @@ func (s *TrainingSheetWritebackService) Write(ctx context.Context, plannedID, ac
 	if err != nil {
 		return nil, err
 	}
-	previewPlan, err := trainingSheetPreviewUpdatePlanForActivity(planned, activity, manualOverrides)
-	if err != nil {
-		return nil, err
-	}
 	if err := s.store.markTrainingSheetWritebackAttempt(ctx, plannedID); err != nil {
 		return nil, err
 	}
 
 	result := map[string]any{"plannedActivityId": plannedID, "activityId": activityID, "writebackScope": scope}
+	var failures []string
+	var summaryGrid trainingSheetPreviewGrid
+	var summaryReadErr error
+	if scope != trainingSheetWritebackScopeReflection {
+		result["intervalsStatus"] = "not_applicable"
+		if ctx.Err() != nil {
+			return s.canceledWritebackResult(ctx, planned, result)
+		}
+		if err := s.requireTrainingSheetWriteAccess(ctx); err != nil {
+			failures = append(failures, err.Error())
+		} else {
+			summaryGrid, summaryReadErr = s.readSummary(ctx, planned)
+		}
+		if ctx.Err() != nil {
+			return s.canceledWritebackResult(ctx, planned, result)
+		}
+	}
+	elevation := summaryGrid.elevationForPlan(planned.PlanCell, activity.ElevationGainM)
+	elevation.discardInactiveOverride(manualOverrides)
+	previewPlan, err := trainingSheetPreviewUpdatePlanForActivity(planned, activity, elevation, manualOverrides)
+	if err != nil {
+		return nil, err
+	}
 	if scope == trainingSheetWritebackScopeReflection {
 		return s.writeReflection(ctx, planned, previewPlan.Updates, result)
-	}
-	result["intervalsStatus"] = "not_applicable"
-	if ctx.Err() != nil {
-		return s.canceledWritebackResult(ctx, planned, result)
-	}
-	var failures []string
-	googleStatus, err := s.auth.Status(ctx)
-	if ctx.Err() != nil {
-		return s.canceledWritebackResult(ctx, planned, result)
-	}
-	if err != nil {
-		failures = append(failures, err.Error())
-	} else if !googleStatus.WriteReady {
-		failures = append(failures, "Google Sheets write access requires reconnecting the Google account")
 	}
 
 	if len(failures) == 0 {
@@ -201,7 +206,13 @@ func (s *TrainingSheetWritebackService) Write(ctx context.Context, plannedID, ac
 		if err := s.store.updateTrainingSheetWritebackSection(ctx, plannedID, "summary", "running", ""); err != nil {
 			return nil, err
 		}
-		summaryStatus, summaryError := s.writeSummary(ctx, planned, previewPlan.Updates)
+		summaryStatus, summaryError := "failed", summaryReadErr
+		if summaryReadErr == nil {
+			summaryStatus, summaryError = s.writeSummary(ctx, planned, previewPlan.Updates, summaryGrid)
+			if elevation.missing && summaryStatus != "failed" {
+				result["missingElevationCell"] = elevation.cell
+			}
+		}
 		if ctx.Err() != nil {
 			return s.canceledWritebackResult(ctx, planned, result)
 		}
@@ -393,9 +404,41 @@ func (s *TrainingSheetWritebackService) writeIntervals(ctx context.Context, plan
 	return status, fmt.Errorf("%s", mappingWarning)
 }
 
-func (s *TrainingSheetWritebackService) writeSummary(ctx context.Context, planned PlannedActivity, previewUpdates []trainingSheetPreviewUpdate) (string, error) {
+// A saved edit only applies while the sheet still requests elevation. Reflection
+// jobs have no summary grid and must ignore the edit without reading the sheet.
+func (field trainingSheetElevation) discardInactiveOverride(overrides map[string]string) {
+	if field.cell == "" || field.metres > 0 {
+		return
+	}
+	for ref := range overrides {
+		if cell, ok := normalizePreviewCellReference(ref); ok && cell == field.cell {
+			delete(overrides, ref)
+		}
+	}
+}
+
+// Read the optional label and all summary values together so that planning and
+// conflict checks use the same snapshot and need only one Google Sheets read.
+func (s *TrainingSheetWritebackService) readSummary(ctx context.Context, planned PlannedActivity) (trainingSheetPreviewGrid, error) {
+	var ranges [][][]string
+	err := retryGoogle(ctx, func() error {
+		var err error
+		ranges, err = s.auth.ReadRanges(ctx, planned.WorkbookID, []string{sheetCellRange(planned.SheetTitle, "A1:H9")})
+		return err
+	})
+	if err != nil {
+		return trainingSheetPreviewGrid{}, err
+	}
+	if len(ranges) != 1 {
+		return trainingSheetPreviewGrid{}, fmt.Errorf("missing training-sheet summary range")
+	}
+	return trainingSheetPreviewGridFromValues(ranges[0]), nil
+}
+
+func (s *TrainingSheetWritebackService) writeSummary(ctx context.Context, planned PlannedActivity, previewUpdates []trainingSheetPreviewUpdate, grid trainingSheetPreviewGrid) (string, error) {
 	updates, manualRanges := writebackUpdatesForSection(previewUpdates, "summary")
-	return s.writeUpdatesPreservingExistingWith(ctx, planned.WorkbookID, updates, func(update googleValueRangeUpdate, _ [][][]string, _ int) bool {
+	existing := trainingSheetPreviewExistingValues(grid, rangesForUpdates(updates))
+	return s.writeUpdatesWithExisting(ctx, planned.WorkbookID, updates, existing, func(update googleValueRangeUpdate, _ [][][]string, _ int) bool {
 		return manualRanges[update.Range]
 	})
 }
@@ -508,6 +551,10 @@ func (s *TrainingSheetWritebackService) writeUpdatesPreservingExistingWith(ctx c
 	if err != nil {
 		return "failed", err
 	}
+	return s.writeUpdatesWithExisting(ctx, workbookID, updates, existing, replaceExisting)
+}
+
+func (s *TrainingSheetWritebackService) writeUpdatesWithExisting(ctx context.Context, workbookID string, updates []googleValueRangeUpdate, existing [][][]string, replaceExisting func(googleValueRangeUpdate, [][][]string, int) bool) (string, error) {
 	writes := make([]googleValueRangeUpdate, 0, len(updates))
 	conflicts := make([]string, 0)
 	for index, update := range updates {
