@@ -83,6 +83,54 @@ bash -n \
 
 DIGEST="ghcr.io/bznein/runnarr@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
+# Exercise the workflow's inline publish step without accessing Docker or GHCR.
+awk '
+  /^        id: publish$/ { publish = 1 }
+  publish && /^        run: \|$/ { script = 1; next }
+  script && /^      - / { exit }
+  script { print substr($0, 11) }
+' "${ROOT}/.github/workflows/candidate-deploy.yml" > "${TEMPORARY}/publish.sh"
+
+check_publish() (
+  local expected="$1"
+  shift
+  export COMMIT=0123456789abcdef0123456789abcdef01234567
+  export GITHUB_OUTPUT="${TEMPORARY}/publish-output"
+  local -x REPO_DIGESTS
+  REPO_DIGESTS="$(jq -cn --args '$ARGS.positional' "$@")"
+  : > "${GITHUB_OUTPUT}"
+  docker() {
+    case "$1" in
+      tag|push) return 0 ;;
+      image)
+        [[ "$2" == inspect && "$3" == "ghcr.io/bznein/runnarr:sha-${COMMIT}" ]] || return 1
+        printf '%s\n' "${REPO_DIGESTS}"
+        ;;
+      *) return 1 ;;
+    esac
+  }
+  export -f docker
+  if [[ "${expected}" == reject ]]; then
+    ! bash -e "${TEMPORARY}/publish.sh" >"${TEMPORARY}/publish.log" 2>&1 ||
+      fail "publish accepted invalid GHCR digest in ${REPO_DIGESTS}"
+    [[ ! -s "${GITHUB_OUTPUT}" ]] || fail "failed publish emitted deployment outputs"
+    return
+  fi
+  bash -e "${TEMPORARY}/publish.sh" || fail "publish rejected valid GHCR digest in ${REPO_DIGESTS}"
+  grep -Fxq "image=${DIGEST}" "${GITHUB_OUTPUT}" || fail "wrong deployment reference"
+  grep -Fxq "subject_digest=${DIGEST#*@}" "${GITHUB_OUTPUT}" || fail "wrong attestation digest"
+)
+
+LOCAL_DIGEST="runnarr-candidate@${DIGEST#*@}"
+check_publish accept "${LOCAL_DIGEST}" "${DIGEST}"
+check_publish accept "${DIGEST}" "${LOCAL_DIGEST}"
+check_publish accept "${DIGEST}"
+check_publish accept "${DIGEST}" "${DIGEST}"
+check_publish reject "${LOCAL_DIGEST}"
+check_publish reject "ghcr.io/bznein/runnarr-other@${DIGEST#*@}"
+check_publish reject "ghcr.io/bznein/runnarr@sha256:bad"
+check_publish reject "${DIGEST}" "${DIGEST%?}0"
+
 # Mirror the documented installed-asset check. The non-production override
 # requires an ingress alias even though `docker compose config` starts nothing.
 RUNNARR_INGRESS_ALIAS=runnarr-config-check \
