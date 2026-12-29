@@ -7,12 +7,15 @@ import (
 
 func TestParseWeeklyTabDate(t *testing.T) {
 	want := time.Date(2027, time.January, 3, 12, 0, 0, 0, time.UTC)
-	for _, title := range []string{"03-01", "3-1", "WE 03-01", "  we  3-1  "} {
+	for _, title := range []string{"03-01", "3-1", "WE 03-01", "  we  3-1  ", "W/E 03-01", "  w/e  3-1  "} {
 		if got, ok := parseWeeklyTabDate(title, 2027); !ok || !got.Equal(want) {
 			t.Errorf("parseWeeklyTabDate(%q) = %v, %v, want %v", title, got, ok, want)
 		}
 	}
-	for _, title := range []string{"Notes", "Plan 03-01", "WE", "WE 29-02", "WE 03-01 copy"} {
+	for _, title := range []string{
+		"Notes", "Plan 03-01", "WE", "WE 29-02", "WE 03-01 copy",
+		"W//E 03-01", "W/E 31-04", "W/E 03-01 copy",
+	} {
 		if got, ok := parseWeeklyTabDate(title, 2027); ok {
 			t.Errorf("parseWeeklyTabDate(%q) = %v, want invalid", title, got)
 		}
@@ -22,7 +25,7 @@ func TestParseWeeklyTabDate(t *testing.T) {
 func TestWeekEndingTabSpansNewYearAndPreservesWritebackTitle(t *testing.T) {
 	tab := googleSheetTab{
 		ID:    "weekly",
-		Title: "WE 03-01",
+		Title: "W/E 03-01",
 		Values: [][]string{
 			{"", "Mon", "Tues", "Wed", "Thurs", "Fri", "Sat", "Sun"},
 			{"", "Easy run", "", "", "", "", "", "Long run"},
@@ -42,7 +45,7 @@ func TestWeekEndingTabSpansNewYearAndPreservesWritebackTitle(t *testing.T) {
 		}
 	}
 	updates := summaryUpdatesForActivity(plans[1], Activity{DistanceM: 10000})
-	if len(updates) != 1 || updates[0].Range != "'WE 03-01'!H3" {
+	if len(updates) != 1 || updates[0].Range != "'W/E 03-01'!H3" {
 		t.Errorf("unexpected Sunday summary updates: %+v", updates)
 	}
 }

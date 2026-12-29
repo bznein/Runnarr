@@ -1135,10 +1135,10 @@ test.describe("local product journey", () => {
             activityStartTime: "2026-08-22T08:00:00Z",
             plannedActivityId: "26d243fc-c40e-49f5-85df-7b002d43d186",
             plannedName: "Fartlek",
-            sheetTitle: "WE 23-08",
+            sheetTitle: "W/E 23-08",
             sheetUrl: "https://docs.google.com/spreadsheets/d/e2e/edit#gid=23",
             fingerprint: "e2e-live-sheet",
-            changes: [{ range: "'WE 23-08'!B27", label: "1min set 2 avg", currentValue: "3:08", proposedValue: "3:16" }]
+            changes: [{ range: "'W/E 23-08'!B27", label: "1min set 2 avg", currentValue: "3:08", proposedValue: "3:16" }]
           },
           nextOffset: 1,
           scanned: 1,
@@ -1301,7 +1301,7 @@ test.describe("local product journey", () => {
       const reconciliationDialog = page.getByRole("dialog", { name: "Reconcile interval paces" });
       await expect(reconciliationDialog).toBeVisible();
       await expect(reconciliationDialog.getByText("E2E Garmin Fartlek", { exact: true })).toBeVisible();
-      await expect(reconciliationDialog.getByText("WE 23-08")).toBeVisible();
+      await expect(reconciliationDialog.getByText("W/E 23-08")).toBeVisible();
       await expect(reconciliationDialog.getByText("3:08", { exact: true })).toBeVisible();
       await expect(reconciliationDialog.getByText("3:16", { exact: true })).toBeVisible();
       await reconciliationDialog.getByRole("button", { name: "Confirm and fix 1" }).click();
