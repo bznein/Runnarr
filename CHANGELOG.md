@@ -84,8 +84,8 @@
 
 - Preview and staging deployments now select the published GHCR image
   even when Docker lists the local build name first.
-- Training sheet sync now imports weekly tabs named `WE 03-01` as well as
-  `03-01` and keeps the full tab name for previews and writeback.
+- Training sheet sync now imports weekly tabs named `W/E 03-01`, `WE 03-01`
+  or `03-01` and keeps the full tab name for previews and writeback.
 - Updated Chi, go-jose and Python msgpack to the patched versions required
   by the preview image scan.
 - Updated `golang.org/x/crypto` and `golang.org/x/image` to resolve the
