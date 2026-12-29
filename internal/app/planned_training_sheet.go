@@ -146,9 +146,15 @@ func parseTrainingSheetID(rawURL string) (string, string, error) {
 	return sheetID, gid, nil
 }
 
+var weekEndingTabPattern = regexp.MustCompile(`(?i)^WE\s+(\d{1,2}-\d{1,2})$`)
+
 func parseWeeklyTabDate(title string, year int) (time.Time, bool) {
+	title = strings.TrimSpace(title)
+	if match := weekEndingTabPattern.FindStringSubmatch(title); match != nil {
+		title = match[1]
+	}
 	var day, month int
-	if _, err := fmt.Sscanf(strings.TrimSpace(title), "%d-%d", &day, &month); err != nil || day < 1 || day > 31 || month < 1 || month > 12 {
+	if _, err := fmt.Sscanf(title, "%d-%d", &day, &month); err != nil || day < 1 || day > 31 || month < 1 || month > 12 {
 		return time.Time{}, false
 	}
 	date := time.Date(year, time.Month(month), day, 12, 0, 0, 0, time.UTC)

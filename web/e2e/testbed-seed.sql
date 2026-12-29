@@ -39,7 +39,7 @@ where user_id = (select id from users where username = :'e2e_username')
   and provider_gear_id = 'e2e-shoes';
 
 update planned_activities
-set sheet_title = 'Testbed Plan',
+set sheet_title = 'WE ' || to_char(date_trunc('week', planned_date::timestamp) + interval '6 days', 'DD-MM'),
     name = case source_id
         when 'e2e-planned-run' then '2mins Easy Run'
         when 'e2e-planned-recovery' then 'Recovery Run'
