@@ -82,6 +82,8 @@
 
 ### Fixes
 
+- Training sheet sync now imports weekly tabs named `WE 03-01` as well as
+  `03-01` and keeps the full tab name for previews and writeback.
 - Updated `golang.org/x/crypto` and `golang.org/x/image` to resolve the
   critical and high-severity vulnerabilities detected in the candidate image.
 - Garmin structured intervals now use Garmin Connect's displayed average pace

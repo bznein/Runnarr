@@ -5,6 +5,48 @@ import (
 	"time"
 )
 
+func TestParseWeeklyTabDate(t *testing.T) {
+	want := time.Date(2027, time.January, 3, 12, 0, 0, 0, time.UTC)
+	for _, title := range []string{"03-01", "3-1", "WE 03-01", "  we  3-1  "} {
+		if got, ok := parseWeeklyTabDate(title, 2027); !ok || !got.Equal(want) {
+			t.Errorf("parseWeeklyTabDate(%q) = %v, %v, want %v", title, got, ok, want)
+		}
+	}
+	for _, title := range []string{"Notes", "Plan 03-01", "WE", "WE 29-02", "WE 03-01 copy"} {
+		if got, ok := parseWeeklyTabDate(title, 2027); ok {
+			t.Errorf("parseWeeklyTabDate(%q) = %v, want invalid", title, got)
+		}
+	}
+}
+
+func TestWeekEndingTabSpansNewYearAndPreservesWritebackTitle(t *testing.T) {
+	tab := googleSheetTab{
+		ID:    "weekly",
+		Title: "WE 03-01",
+		Values: [][]string{
+			{"", "Mon", "Tues", "Wed", "Thurs", "Fri", "Sat", "Sun"},
+			{"", "Easy run", "", "", "", "", "", "Long run"},
+		},
+	}
+	weekEnd, ok := parseWeeklyTabDate(tab.Title, 2027)
+	if !ok {
+		t.Fatalf("skipped weekly tab %q", tab.Title)
+	}
+	plans := plannedActivitiesFromTab("workbook", tab, weekEnd)
+	if len(plans) != 2 {
+		t.Fatalf("got %d plans, want 2", len(plans))
+	}
+	for i, want := range []string{"2026-12-28", "2027-01-03"} {
+		if got := plans[i].PlannedDate.Format(time.DateOnly); got != want {
+			t.Errorf("planned date for %s = %s, want %s", plans[i].PlanCell, got, want)
+		}
+	}
+	updates := summaryUpdatesForActivity(plans[1], Activity{DistanceM: 10000})
+	if len(updates) != 1 || updates[0].Range != "'WE 03-01'!H3" {
+		t.Errorf("unexpected Sunday summary updates: %+v", updates)
+	}
+}
+
 func TestPlannedActivitiesFromTabKeepsWorkbookScopedSourceIDs(t *testing.T) {
 	tab := googleSheetTab{
 		ID:                       "week-tab",
