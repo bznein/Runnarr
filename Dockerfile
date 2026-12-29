@@ -37,7 +37,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/* \
   && pip install --no-cache-dir \
     'garminconnect[workout]==0.3.8' \
-    'msgpack==1.2.1' \
+    'msgpack==1.2.3' \
   && pip uninstall -y pip setuptools \
   && rm -rf /usr/local/lib/python3.13/ensurepip
 COPY --from=api-build /out/runnarr /app/runnarr
