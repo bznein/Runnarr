@@ -616,11 +616,17 @@ insert into planned_activities(
     plan_cell, planned_date, name, sport_type, status, raw
 )
 select id, 'training_sheet', 'e2e-planned-run', 'e2e-workbook', 'e2e-sheet',
-    'E2E Plan', 'A1', :'e2e_date'::date, '2mins E2E Planned Run', 'Run', 'pending',
-    '{"planCellBackgroundColor":"#ffffff"}'::jsonb
+    'E2E Plan', 'F2', :'e2e_date'::date, '2mins E2E Planned Run', 'Run', 'pending',
+    '{"planCellBackgroundColor":"#ffffff","values":[
+      ["","Mon","Tues","Wed","Thurs","Fri","Sat","Sun"],
+      ["PLAN","","","","","2mins Easy Run"],
+      ["Distance"],["Time"],["Avg Pace"],["Avg HR"],["HR MAX"],["RPE"],
+      ["","","","","Elevation:"]
+    ]}'::jsonb
 from users
 where username = :'e2e_username'
 on conflict (user_id, source, source_id) do update set
+    plan_cell = excluded.plan_cell,
     planned_date = excluded.planned_date,
     name = excluded.name,
     sport_type = excluded.sport_type,

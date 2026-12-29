@@ -101,6 +101,22 @@ func TestSafeNotificationError(t *testing.T) {
 	}
 }
 
+func TestMissingElevationNotificationDeduplicatesRetriesForOneMatch(t *testing.T) {
+	planned := PlannedActivity{ID: "plan-1", Name: "Friday hills", SheetTitle: "W/E 03-01"}
+	input := missingElevationNotificationInput("run-1", planned, "F9")
+	if input.Category != notificationCategorySheetWriteback || input.Severity != "warning" ||
+		input.ActionPath != "/activities/run-1?section=writeback" || !strings.Contains(input.Title, planned.Name) ||
+		!strings.Contains(input.Body, "F9") || !strings.Contains(input.Body, planned.SheetTitle) {
+		t.Fatalf("unexpected missing elevation notification: %+v", input)
+	}
+	retry := missingElevationNotificationInput("run-1", planned, "F9")
+	other := missingElevationNotificationInput("run-2", planned, "F9")
+	if input.ThreadKey != retry.ThreadKey || input.EventKey != retry.EventKey || input.ThreadKey == other.ThreadKey ||
+		input.ThreadKey == activityAutoMatchNotificationInput("run-1", planned).ThreadKey {
+		t.Fatal("expected a stable, separate warning per matched run")
+	}
+}
+
 func TestActivityAutoMatchNotificationPromptsForReflection(t *testing.T) {
 	planned := PlannedActivity{ID: "plan-1", Name: "Tempo run", FeedbackCell: "C19"}
 	input := activityAutoMatchNotificationInput("activity-1", planned)

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Matched runs now fill marked elevation cells in weekly training sheets with
+  total ascent rounded to whole metres. If gain is zero or unavailable, Runnarr
+  leaves the cell blank, warns in the preview and sends a writeback notification.
 - Let a matched planned workout supply missing workout context for structured activity interval writeback, so cross-day matches can populate workout details and expose the workout summary.
 - Activity details now include a Workout summary tab comparing matched or
   imported prescriptions with recorded intervals and workout laps. A documented

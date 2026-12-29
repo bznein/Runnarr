@@ -32,8 +32,8 @@ func TestTrainingSheetPreviewFingerprintIncludesCurrentAndProposedValues(t *test
 	updates := []trainingSheetPreviewUpdate{{
 		Update: googleValueRangeUpdate{Range: "'26-07'!C19", Values: [][]any{{"'163"}}},
 	}}
-	first := trainingSheetPreviewFingerprint("planned", "activity", updates, [][][]string{{{"160"}}})
-	second := trainingSheetPreviewFingerprint("planned", "activity", updates, [][][]string{{{"161"}}})
+	first := trainingSheetPreviewFingerprint("planned", "activity", updates, [][][]string{{{"160"}}}, false)
+	second := trainingSheetPreviewFingerprint("planned", "activity", updates, [][][]string{{{"161"}}}, false)
 	if first == second {
 		t.Fatal("fingerprint did not change when the current sheet value changed")
 	}
@@ -54,10 +54,11 @@ func TestApplyTrainingSheetPreviewDraft(t *testing.T) {
 func TestTrainingSheetPreviewOverridesReplaceProposedValues(t *testing.T) {
 	planned := PlannedActivity{SheetTitle: "Week", PlanCell: "D2"}
 	activity := Activity{DistanceM: 12340}
-	updates, warnings, err := trainingSheetPreviewUpdates(planned, activity, map[string]string{"D3": "42.5"})
+	plan, err := trainingSheetPreviewUpdatePlanForActivity(planned, activity, trainingSheetElevation{}, map[string]string{"D3": "42.5"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	updates, warnings := plan.Updates, plan.Warnings
 	if len(warnings) != 0 {
 		t.Fatalf("warnings = %#v, want none", warnings)
 	}
@@ -67,18 +68,18 @@ func TestTrainingSheetPreviewOverridesReplaceProposedValues(t *testing.T) {
 	if len(updates) != 1 || !updates[0].ManualOverride {
 		t.Fatalf("updates = %#v, want the first proposed cell manually overridden", updates)
 	}
-	if _, _, err := trainingSheetPreviewUpdates(planned, activity, map[string]string{"Z99": "bad"}); err == nil {
+	if _, err := trainingSheetPreviewUpdatePlanForActivity(planned, activity, trainingSheetElevation{}, map[string]string{"Z99": "bad"}); err == nil {
 		t.Fatal("invalid proposed-cell override should fail")
 	}
 }
 
 func TestTrainingSheetPreviewDoesNotWarnForMissingFeedback(t *testing.T) {
 	planned := PlannedActivity{SheetTitle: "Week", PlanCell: "D2", FeedbackCell: "C19"}
-	_, warnings, err := trainingSheetPreviewUpdates(planned, Activity{DistanceM: 1000}, nil)
+	plan, err := trainingSheetPreviewUpdatePlanForActivity(planned, Activity{DistanceM: 1000}, trainingSheetElevation{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, warning := range warnings {
+	for _, warning := range plan.Warnings {
 		if warning == "Feedback is waiting for a saved reflection." {
 			t.Fatal("missing feedback was reported as a warning")
 		}
@@ -89,6 +90,7 @@ func TestReflectionWritebackUpdatesIncludeOnlyRPEAndFeedback(t *testing.T) {
 	updates := []trainingSheetPreviewUpdate{
 		{Update: googleValueRangeUpdate{Range: "'Week'!D3"}, Section: "summary", Label: "Distance"},
 		{Update: googleValueRangeUpdate{Range: "'Week'!D8"}, Section: "summary", Label: "RPE"},
+		{Update: googleValueRangeUpdate{Range: "'Week'!D9"}, Section: "summary", Label: "Elevation (m)"},
 		{Update: googleValueRangeUpdate{Range: "'Week'!B12"}, Section: "intervals", Label: "7min rep 1"},
 		{Update: googleValueRangeUpdate{Range: "'Week'!C19"}, Section: "feedback", Label: "How did it feel/go?"},
 	}
@@ -144,7 +146,7 @@ func TestTrainingSheetPreviewGridResponseFocusesSelectedWorkoutSection(t *testin
 	values[12][0] = "How did it feel/go?"
 
 	planned := PlannedActivity{PlanCell: "D2", SheetTitle: "26-07", Raw: map[string]any{"values": values}}
-	grid := trainingSheetPreviewGridFromValues(trainingSheetPreviewRegion(planned), values)
+	grid := trainingSheetPreviewGridFromValues(values)
 	changes := []TrainingSheetPreviewChange{
 		{Range: "'26-07'!D3", Section: "summary", Label: "Distance", CurrentValue: "", ProposedValue: "12.3", Status: "write"},
 		{Range: "'26-07'!B12", Section: "intervals", Label: "7min rep 1", CurrentValue: "4:00", ProposedValue: "3:35", Status: "conflict"},

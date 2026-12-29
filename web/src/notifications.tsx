@@ -9,7 +9,7 @@ const categoryLabels: Record<NotificationCategory, { title: string; description:
   workout_changes: { title: "Workout changes", description: "Generated, updated, removed, or parse warnings." },
   garmin_calendar: { title: "Garmin calendar", description: "Scheduling, removal, conflicts, and recovery." },
   activity_matching: { title: "Activity matching", description: "Automatic matches and reminders to add RPE and feedback." },
-  sheet_writeback: { title: "Sheet writeback", description: "Writeback failures, partial results, and recovery." }
+  sheet_writeback: { title: "Sheet writeback", description: "Missing elevation, writeback failures, partial results, and recovery." }
 };
 
 const modeLabels: Record<NotificationMode, string> = {

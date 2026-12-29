@@ -53,6 +53,43 @@ set sheet_title = 'W/E ' || to_char(date_trunc('week', planned_date::timestamp) 
 where user_id = (select id from users where username = :'e2e_username')
   and source = 'training_sheet';
 
+-- A zero-gain treadmill run still completes writeback. Its warning can be
+-- inspected in the offline testbed without connecting a Google account.
+with matched as (
+    insert into planned_activities(
+        user_id, source, source_id, workbook_id, sheet_id, sheet_title, plan_cell,
+        planned_date, name, sport_type, status, matched_activity_id, matched_at, raw
+    )
+    select user_id, 'training_sheet', 'testbed-elevation', 'testbed-workbook', 'testbed-sheet',
+        'W/E ' || to_char(date_trunc('week', start_time) + interval '6 days', 'DD-MM'), 'F2',
+        date_trunc('week', start_time)::date + 4, 'Friday treadmill run', 'Run', 'completed',
+        id, :'e2e_now'::timestamptz, '{"values":[[],[],[],[],[],[],[],[],["","","","","Elevation:"]]}'::jsonb
+    from activities
+    where user_id = (select id from users where username = :'e2e_username')
+      and source = 'e2e' and source_id = 'e2e-ai-treadmill-run'
+    on conflict (user_id, source, source_id) do update set
+        planned_date = excluded.planned_date, sheet_title = excluded.sheet_title,
+        matched_activity_id = excluded.matched_activity_id, status = excluded.status
+    returning *
+), written as (
+    insert into training_sheet_writebacks(
+        planned_activity_id, activity_id, summary_status, summary_written_at, feedback_status, last_attempt_at
+    )
+    select id, matched_activity_id, 'completed', matched_at, 'not_applicable', matched_at from matched
+    on conflict (planned_activity_id) do nothing
+), warning as (
+    insert into notification_threads(user_id, thread_key, category, kind, severity, title, body, action_path)
+    select user_id, 'activity-match:' || matched_activity_id || ':' || id || ':elevation',
+        'sheet_writeback', 'sheet_elevation_missing', 'warning', 'Elevation left blank for ' || name,
+        'Elevation gain was zero or unavailable. You can fill in F9 on ' || sheet_title || ' manually.',
+        '/activities/' || matched_activity_id || '?section=writeback'
+    from matched
+    on conflict (user_id, thread_key) do nothing
+    returning *
+)
+insert into notification_events(thread_id, event_key, category, kind, severity, title, body, action_path)
+select id, 'missing_elevation', category, kind, severity, title, body, action_path from warning;
+
 insert into activities(
     user_id, source, source_id, name, sport_type, start_time,
     distance_m, moving_time_s, elapsed_time_s, elevation_gain_m,
