@@ -165,9 +165,19 @@ jobs:
           tag="${repository}:sha-${COMMIT}"
           docker tag "runnarr-candidate:${COMMIT}" "${tag}"
           docker push "${tag}"
-          image="$(docker image inspect "${tag}" --format '{{index .RepoDigests 0}}')"
+          # The containerd image store can list the local build name first.
+          digests="$(docker image inspect "${tag}" --format '{{json .RepoDigests}}')"
+          image="$(jq -er --arg repo "${repository}" '
+            map(select(startswith($repo + "@"))) | unique |
+            if length == 1 then .[0]
+            else error("Expected one digest for \($repo), found \(length)")
+            end
+          ' <<< "${digests}")"
           subject_digest="${image#*@}"
-          [[ "${image}" =~ ^ghcr.io/bznein/runnarr@sha256:[0-9a-f]{64}$ ]]
+          if [[ ! "${subject_digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid SHA-256 digest for ${repository}"
+            exit 1
+          fi
           echo "image=${image}" >> "${GITHUB_OUTPUT}"
           echo "subject_digest=${subject_digest}" >> "${GITHUB_OUTPUT}"
 
